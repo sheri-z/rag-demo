@@ -227,9 +227,13 @@ uv run python -m rag_demo.evaluate --name baseline
 Answers all 17 questions and scores them with the organizers' rules (`rank.py`), next to the winner's answers.
 Each run is saved to `data/erc2/runs/<name>.json` with the settings used.
 
-- Value score: numbers within 1%, booleans and names by equality, name lists by Jaccard overlap, N/A only matches N/A.
-- Reference score: starts at 1, -0.1 per cited page that is not a gold page, -0.25 per gold page group missed.
-- Total = value + reference / 2, at most 1.5 per question.
+- G, answer score: numbers within 1%, booleans and names by equality, name lists by Jaccard overlap, N/A only matches N/A.
+- R, reference score: starts at 1, -0.1 per cited page that is not a gold page, -0.25 per gold page group missed.
+- Total = G + R / 2, at most 1.5 per question. The organizers' leaderboard lists G and R separately too.
+- Retrieval, on its own: Hit@1, Hit@10, MRR and gold page group recall of the 10 pages given to the
+  answer model, for the 8 questions with gold pages. Computed from the gold pages, no LLM involved.
+- Error source: each wrong answer counts as a retrieval error (no gold page retrieved) or a
+  generation error (gold page retrieved, or no gold page exists, and the answer is still wrong).
 
 ```bash
 uv run python -m rag_demo.evaluate --name gpt-4o-mini --repeat 3   # mean, min, max over 3 runs
@@ -246,6 +250,14 @@ to Wheeler's capital structure.
 | `gpt-4o-mini`, mean of 3 runs | 12.67/17 (12-13) | 15.25/17 | 20.30/25.5 (19.73-20.68) |
 
 Before N/A answers stopped citing pages, the reference score was 14.05 in a single run.
+
+Retrieval and error sources for the same 3 runs:
+
+| Hit@1 | Hit@10 | MRR | Gold group recall | Wrong answers |
+|---|---|---|---|---|
+| 0.875 | 0.875 | 0.875 | 0.875 | 1 retrieval (Albany R&D), 3-4 generation |
+
+Most errors come from generation, so prompt and model changes are the place to start, not retrieval.
 
 ## Web search MCP server
 

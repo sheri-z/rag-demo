@@ -1,15 +1,25 @@
 """Score the system on the 17 questions with the organizers' rules, next to the winner's answers.
 
-Scoring follows the organizers' rank.py (trustbit/enterprise-rag-challenge):
-    value score (0 to 1)
+Scoring follows the organizers' rank.py (trustbit/enterprise-rag-challenge), which reports
+answers (G) and references (R) separately:
+    G: value score (0 to 1)
         number   within 1% of a gold value
         boolean  / name   case-insensitive equality
         names    Jaccard overlap of the name sets
         N/A only matches N/A
-    reference score (0 to 1), starting from 1
+    R: reference score (0 to 1), starting from 1
         -0.1  for each cited page that is not a gold page
         -0.25 for each gold reference pool with no cited page
-    total = value + reference / 2, so at most 1.5 per question
+    total = G + R / 2, so at most 1.5 per question
+
+Retrieval is also scored on its own, for questions with gold pages, from the 10 pages
+handed to the answer model (computed from the gold pages, no LLM involved):
+    Hit@1, Hit@10   a gold page is ranked first / among the 10 pages
+    MRR             mean of 1 / rank of the first gold page (0 if none)
+    pool recall     share of gold page groups with at least one page retrieved
+
+Each wrong answer is attributed to retrieval (no gold page retrieved) or generation
+(gold page retrieved, or no gold page exists, but the answer is still wrong).
 
 Each run is saved to data/erc2/runs/<name>.json with the settings used, so different
 configurations can be compared later.
@@ -77,6 +87,30 @@ def score_answer(question: dict, value, cited: list[str]) -> dict:
     return {"value": value_score, "reference": ref_score, "total": value_score + ref_score / 2}
 
 
+def retrieval_score(question: dict, retrieved_pages: list[int]) -> dict | None:
+    """Ranking metrics for the retrieved pages, or None if the question has no gold pages."""
+    pools = [{r["page"] for r in pool} for pool in question["gold_reference_pools"]]
+    if not pools:
+        return None
+    gold = set().union(*pools)
+    rank = next((i for i, p in enumerate(retrieved_pages, 1) if p in gold), None)
+    return {
+        "first_gold_rank": rank,
+        "hit@1": float(rank == 1),
+        "hit@10": float(rank is not None and rank <= 10),
+        "mrr": 1 / rank if rank else 0.0,
+        "pool_recall": sum(bool(pool & set(retrieved_pages)) for pool in pools) / len(pools),
+    }
+
+
+def error_source(score: dict, retrieval: dict | None) -> str | None:
+    if score["value"] == 1.0:
+        return None
+    if retrieval is not None and retrieval["hit@10"] == 0.0:
+        return "retrieval"
+    return "generation"
+
+
 def ilya_scores(questions: list[dict]) -> list[dict]:
     answers = {
         a["question_text"]: a for a in json.loads((DATA_DIR / "answers_ilya.json").read_text())
@@ -97,7 +131,17 @@ def run(questions: list[dict]) -> list[dict]:
     results = []
     for q, a in zip(questions, answers):
         cited = [f"{r['sha1']}:{r['page']}" for r in a.references]
-        results.append({**a.to_dict(), "cited": cited, "score": score_answer(q, a.value, cited)})
+        score = score_answer(q, a.value, cited)
+        retrieval = retrieval_score(q, a.retrieved_pages)
+        results.append(
+            {
+                **a.to_dict(),
+                "cited": cited,
+                "score": score,
+                "retrieval": retrieval,
+                "error": error_source(score, retrieval),
+            }
+        )
     return results
 
 
@@ -105,13 +149,26 @@ def totals(results: list[dict]) -> dict:
     n = len(results)
     value = sum(r["score"]["value"] for r in results)
     reference = sum(r["score"]["reference"] for r in results)
-    return {
+    result = {
         "questions": n,
         "value": round(value, 2),
         "reference": round(reference, 2),
         "total": round(value + reference / 2, 2),
         "max_total": 1.5 * n,
     }
+    scored = [r["retrieval"] for r in results if r.get("retrieval")]
+    if scored:
+        result["retrieval"] = {
+            "questions": len(scored),
+            **{
+                k: round(sum(s[k] for s in scored) / len(scored), 3)
+                for k in ("hit@1", "hit@10", "mrr", "pool_recall")
+            },
+        }
+    if any("error" in r for r in results):
+        errors = [r["error"] for r in results if r.get("error")]
+        result["errors"] = {k: errors.count(k) for k in ("retrieval", "generation")}
+    return result
 
 
 def settings_snapshot() -> dict:
@@ -148,10 +205,21 @@ def print_report(questions: list[dict], ours: list[dict], ilya: list[dict]) -> N
     for name, results in (("ours", ours), ("ilya", ilya)):
         t = totals(results)
         print(
-            f"{name}: value {t['value']}/{t['questions']}  "
-            f"reference {t['reference']}/{t['questions']}"
+            f"{name}: G answers {t['value']}/{t['questions']}  "
+            f"R references {t['reference']}/{t['questions']}"
             f"  total {t['total']}/{t['max_total']}"
         )
+    t = totals(ours)
+    if "retrieval" in t:
+        r = t["retrieval"]
+        print(
+            f"ours retrieval ({r['questions']} questions with gold pages): "
+            f"Hit@1 {r['hit@1']:.2f}  Hit@10 {r['hit@10']:.2f}  MRR {r['mrr']:.2f}  "
+            f"pool recall {r['pool_recall']:.2f}"
+        )
+    if "errors" in t:
+        e = t["errors"]
+        print(f"ours wrong answers: {e['retrieval']} retrieval, {e['generation']} generation")
 
 
 def save_run(name: str, questions: list[dict], ours: list[dict], ilya: list[dict], elapsed: float):
@@ -196,8 +264,11 @@ def main() -> None:
 
     if args.repeat > 1:
         print(f"\n=== {args.name}: {args.repeat} runs ===")
-        for key in ("value", "reference", "total"):
-            values = [t[key] for t in run_totals]
+        rows = {k: [t[k] for t in run_totals] for k in ("value", "reference", "total")}
+        if all("retrieval" in t for t in run_totals):
+            for k in ("hit@1", "hit@10", "mrr"):
+                rows[k] = [t["retrieval"][k] for t in run_totals]
+        for key, values in rows.items():
             print(
                 f"{key:9} mean {sum(values) / len(values):5.2f}  "
                 f"min {min(values):5.2f}  max {max(values):5.2f}"
