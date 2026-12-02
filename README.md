@@ -259,6 +259,32 @@ Retrieval and error sources for the same 3 runs:
 
 Most errors come from generation, so prompt and model changes are the place to start, not retrieval.
 
+### Faithfulness (RAGAS)
+
+```bash
+uv run python -m rag_demo.ragas_eval --run gpt-4o-mini-1   # default: latest run
+```
+
+The scores above say whether an answer matches the gold answer, not whether the explanation behind it
+is backed by the report. [RAGAS](https://docs.ragas.io/) Faithfulness checks that: an evaluator LLM
+(`gpt-4o-mini`) splits the response (reasoning summary + final answer) into claims and checks each
+claim against the retrieved pages. Score = supported claims / all claims.
+
+- It reads a saved run, so the pipeline is not run again. Cost: about $0.02 per run.
+- Only this RAGAS metric is used. Answer correctness and retrieval already have gold labels and are
+  scored exactly without an LLM judge; Faithfulness is the one thing rules cannot check.
+- N/A answers are skipped: they make no claim about the report.
+- RAGAS usage analytics are turned off (`RAGAS_DO_NOT_TRACK`).
+
+Run `gpt-4o-mini-1`: mean 0.79, 4 of 9 answers fully supported.
+
+- The numeric answers (cash flows, dividend per share) score 1.0.
+- Answers of the form "the report does not mention X" score lowest (0.4-0.5): a claim about something
+  being absent cannot be entailed by any page, so it counts as unsupported.
+- The wrong Wheeler answer (CEO and President changed, but in 2021, before the reporting period)
+  scores 1.0: every claim is in the report. Faithfulness measures grounding, not correctness, so it
+  complements the gold-answer score rather than replacing it.
+
 ## Web search MCP server
 
 ```bash
