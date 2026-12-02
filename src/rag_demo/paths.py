@@ -16,3 +16,4 @@ PAGES_DIR = DATA_DIR / "pages"  # parse: raw per-page Markdown
 CLEAN_DIR = DATA_DIR / "pages_clean"  # clean
 METADATA_PATH = DATA_DIR / "metadata.json"  # tag
 INDEX_DIR = DATA_DIR / "indexes"  # ingest
+RUNS_DIR = DATA_DIR / "runs"  # evaluate

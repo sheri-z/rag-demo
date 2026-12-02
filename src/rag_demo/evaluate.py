@@ -29,9 +29,8 @@ from datetime import datetime
 from rag_demo import retrieve
 from rag_demo.answer import answer
 from rag_demo.config import get_settings
-from rag_demo.paths import DATA_DIR
+from rag_demo.paths import DATA_DIR, RUNS_DIR
 
-RUNS_DIR = DATA_DIR / "runs"
 WORKERS = 4
 
 
