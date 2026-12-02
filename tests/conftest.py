@@ -1,0 +1,40 @@
+"""Shared test setup. Tests never call external APIs and need no data in data/."""
+
+import json
+import os
+
+import pytest
+
+# Settings require a key; tests never use it. An environment variable takes precedence over .env.
+os.environ["OPENAI_API_KEY"] = "test-key-not-used"
+os.environ["API_KEY"] = "test-api-key"
+
+
+@pytest.fixture
+def routing_metadata(tmp_path, monkeypatch):
+    """A small metadata.json for the router, independent of the real knowledge base."""
+    from rag_demo import router
+
+    docs = [
+        {
+            "sha1": "aa" * 20,
+            "organizer": {"company_name": "AA Limited"},
+            "routing_names": ["AA Limited", "AA", "AA plc"],
+        },
+        {
+            "sha1": "bb" * 20,
+            "organizer": {"company_name": "HCA Healthcare, Inc."},
+            "routing_names": ["HCA Healthcare, Inc.", "HCA Healthcare", "HCA", "NYSE: HCA"],
+        },
+        {
+            "sha1": "cc" * 20,
+            "organizer": {"company_name": "Albany International Corp."},
+            "routing_names": ["Albany International Corp.", "Albany International", "AIN"],
+        },
+    ]
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps(docs))
+    monkeypatch.setattr(router, "METADATA_PATH", path)
+    router._patterns.cache_clear()
+    yield
+    router._patterns.cache_clear()

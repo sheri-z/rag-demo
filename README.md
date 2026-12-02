@@ -37,6 +37,13 @@ uv sync
 cp .env.example .env   # then add your OPENAI_API_KEY
 ```
 
+Run the unit tests (no API calls, no data needed) and the linter:
+
+```bash
+uv run pytest
+uvx ruff check src tests
+```
+
 ## Data
 
 ```bash
