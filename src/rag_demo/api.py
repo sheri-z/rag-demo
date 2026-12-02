@@ -15,6 +15,7 @@ Every /ask call costs OpenAI credits, so the API is locked down by default:
 
 Usage:
     uv run python -m rag_demo.api                 # http://127.0.0.1:8000/docs
+    API_PORT=8001 uv run python -m rag_demo.api   # if port 8000 is taken
 """
 
 import asyncio
@@ -38,7 +39,7 @@ from rag_demo.workflow import run
 
 logger = logging.getLogger("rag_demo.api")
 
-HOST, PORT = "127.0.0.1", 8000
+HOST = "127.0.0.1"  # local only; public access goes through a tunnel
 ASK_TIMEOUT_SECONDS = 120
 
 
@@ -194,7 +195,7 @@ async def ask(body: AskRequest) -> AskResponse:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(app, host=HOST, port=PORT)
+    uvicorn.run(app, host=HOST, port=get_settings().api_port)
 
 
 if __name__ == "__main__":

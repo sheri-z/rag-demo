@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     api_key: SecretStr | None = None  # required by the API; clients send it as X-API-Key
     rate_limit_per_minute: int = 10  # per client IP
     daily_request_limit: int = 200  # all clients together
+    api_port: int = 8000  # always on 127.0.0.1
 
 
 @lru_cache

@@ -351,6 +351,7 @@ graph TD;
 
 ```bash
 uv run python -m rag_demo.api          # http://127.0.0.1:8000/docs
+API_PORT=8001 uv run python -m rag_demo.api   # if port 8000 is taken (then use it as base_url in Postman)
 ```
 
 | Method | Path | Key | Description |
