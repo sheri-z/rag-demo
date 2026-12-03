@@ -8,7 +8,8 @@ Most noise is fixed by Docling export options:
     escape_html=False   keep "&" instead of "&amp;"
     escape_underscores  keep "_" instead of "\\_"
     image_placeholder   drop "<!-- image -->" lines (we do not use images)
-The few regexes below handle what export options cannot.
+The few regexes below handle what export options cannot: symbol-font leftovers (control
+codes, private-use glyphs, the replacement character), dot leaders and extra whitespace.
 
 It also flags documents with a broken text layer (glyph codes, garbled words).
 Those should be re-parsed with `rag_demo.parse --ocr`, as in the original approach.
@@ -31,8 +32,14 @@ EXPORT_OPTIONS = dict(
     image_placeholder="",
 )
 
+# Characters that carry no information. They come from PDF symbol fonts (bullets, arrows,
+# check boxes) whose glyphs were mapped to control codes, private-use code points or the
+# replacement character. Tab and newline are kept.
+JUNK_CHARACTERS = "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd]"
+
 # (pattern, replacement) applied in order
 REGEX_RULES = [
+    (re.compile(JUNK_CHARACTERS), ""),  # symbol-font leftovers
     (re.compile(r"\s*\.{4,}\s*"), " "),  # table-of-contents dot leaders
     (re.compile(r"[ \t]+\n"), "\n"),  # trailing spaces
     (re.compile(r"\n{3,}"), "\n\n"),  # extra blank lines left by removed images

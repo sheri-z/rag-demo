@@ -97,7 +97,8 @@ Re-exports each page from the saved Docling JSON (no re-parsing) into `pages_cle
 
 - Docling export options do most of the work: compact tables (the column padding was 18-32% of
   all characters), no HTML/underscore escaping, no image placeholders.
-- A few regexes remove table-of-contents dot leaders and extra whitespace.
+- A few regexes remove symbol-font leftovers (control codes, private-use glyphs, the replacement
+  character: 33 of 2.1 million characters), table-of-contents dot leaders and extra whitespace.
 - A quality check flags documents with a broken text layer (glyph codes, garbled words) so they can be
   re-parsed with `--ocr`. None of the 5 reports needed it.
 - Page headers and footers need no extra handling: Docling already excludes them from the body.

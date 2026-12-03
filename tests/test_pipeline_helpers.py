@@ -17,6 +17,18 @@ def test_clean_text():
     assert clean_text(text) == "Risk Factors 16\n\nNext"
 
 
+def test_clean_text_removes_control_and_symbol_font_characters():
+    # control characters, private-use symbol-font glyphs and the replacement character
+    # come from PDF symbol fonts; they carry no information
+    dirty = (
+        "- 36 \x07Health, safety\nRisk trend \uf070 | Impact\n- [ ] \ufffd TRANSITION REPORT\x08\n"
+    )
+    clean = "- 36 Health, safety\nRisk trend  | Impact\n- [ ]  TRANSITION REPORT"
+    assert clean_text(dirty) == clean
+    # ordinary whitespace and non-ASCII text are kept
+    assert clean_text("Revenue:\t£214m\n\n\u00e9") == "Revenue:\t£214m\n\n\u00e9"
+
+
 def test_quality_flags_garbled_text():
     assert quality("The company reported strong revenue growth.")["vowelless_share"] == 0
     assert quality("Xkrp qgs wvbn tthk")["vowelless_share"] > 0.5
