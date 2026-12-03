@@ -100,7 +100,10 @@ Re-exports each page from the saved Docling JSON (no re-parsing) into `pages_cle
 - A few regexes remove symbol-font leftovers (control codes, private-use glyphs, the replacement
   character: 33 of 2.1 million characters), table-of-contents dot leaders and extra whitespace.
 - A quality check flags documents with a broken text layer (glyph codes, garbled words) so they can be
-  re-parsed with `--ocr`. None of the 5 reports needed it.
+  re-parsed with `--ocr`, which also replaces a page's broken text layer with full-page OCR
+  (Docling's `replace_broken_text_layer`). None of the 5 reports needed it, so this path was checked
+  only on pages with a good text layer (unchanged) and on a picture-only page (read by OCR), not on a
+  real PDF with a broken text layer.
 - Page headers and footers need no extra handling: Docling already excludes them from the body.
 
 | Report | Before | After | Smaller |

@@ -12,7 +12,7 @@ The few regexes below handle what export options cannot: symbol-font leftovers (
 codes, private-use glyphs, the replacement character), dot leaders and extra whitespace.
 
 It also flags documents with a broken text layer (glyph codes, garbled words).
-Those should be re-parsed with `rag_demo.parse --ocr`, as in the original approach.
+Those should be re-parsed with `rag_demo.parse --ocr`, which replaces broken pages with OCR.
 
 Usage:
     uv run python -m rag_demo.clean

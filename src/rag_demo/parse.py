@@ -8,11 +8,14 @@ For each PDF two files are written:
 
 OCR is off by default, following the original approach: parse the text layer first,
 and only OCR documents whose text turns out to be broken (see the cleaning step).
+With --ocr, Docling also checks each page's text layer and reads pages whose layer is
+broken (glyphs not mapped to real characters) with full-page OCR instead; other pages
+keep their text layer. Plain OCR alone would only read pictures inside pages.
 
 Usage:
     uv run python -m rag_demo.parse              # all reports
     uv run python -m rag_demo.parse aa781901     # only reports whose sha1 starts with this
-    uv run python -m rag_demo.parse --ocr ...    # force OCR
+    uv run python -m rag_demo.parse --ocr ...    # OCR, and replace broken text layers
 """
 
 import argparse
@@ -21,14 +24,18 @@ import time
 from pathlib import Path
 
 from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import PdfPipelineOptions
+from docling.datamodel.pipeline_options import OcrAutoOptions, PdfPipelineOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
 
 from rag_demo.paths import PAGES_DIR, PARSED_DIR, PDF_DIR
 
 
 def build_converter(ocr: bool) -> DocumentConverter:
-    options = PdfPipelineOptions(do_ocr=ocr, do_table_structure=True)
+    options = PdfPipelineOptions(
+        do_ocr=ocr,
+        ocr_options=OcrAutoOptions(replace_broken_text_layer=True),
+        do_table_structure=True,
+    )
     return DocumentConverter(
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)}
     )
@@ -50,7 +57,9 @@ def parse_pdf(converter: DocumentConverter, pdf: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("prefixes", nargs="*", help="sha1 prefixes to parse (default: all)")
-    parser.add_argument("--ocr", action="store_true", help="enable OCR")
+    parser.add_argument(
+        "--ocr", action="store_true", help="enable OCR and replace broken text layers"
+    )
     args = parser.parse_args()
 
     pdfs = sorted(PDF_DIR.glob("*.pdf"))
