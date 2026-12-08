@@ -4,12 +4,23 @@ import pytest
 from fastapi import HTTPException
 
 from rag_demo.clean import clean_text, quality
-from rag_demo.download import parse_reference
+from rag_demo.download import company_of, parse_reference
 from rag_demo.tag import same_company, strip_legal_suffix
 
 
 def test_parse_reference_converts_to_1_based_pages():
     assert parse_reference("abc:15") == {"sha1": "abc", "page": 16}
+
+
+def test_company_of_names_exactly_one_company():
+    companies = {"a" * 40: "AA Limited", "b" * 40: "Incyte Corporation", "c" * 40: "Incyte"}
+    assert company_of("Did AA Limited pay a dividend?", companies) == "a" * 40
+    assert company_of("did aa limited pay a dividend?", companies) == "a" * 40  # ignores case
+    # the longer name wins and its match is cut out, so "Incyte" is not counted again
+    assert company_of("Revenue of Incyte Corporation?", companies) == "b" * 40
+    assert company_of("Which has more cash: AA Limited or Incyte?", companies) is None  # two
+    assert company_of("What is Apple's revenue?", companies) is None  # none
+    assert company_of("Is AAA Limited rated?", {"a" * 40: "AA Limited"}) is None  # whole words
 
 
 def test_clean_text():

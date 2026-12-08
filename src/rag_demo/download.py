@@ -1,28 +1,35 @@
-"""Download 5 annual reports from the Enterprise RAG Challenge round 2 with gold answers.
+"""Download annual reports from the Enterprise RAG Challenge round 2 with gold answers.
 
-The 5 companies were picked from the 100 competition reports because they have the most
-single-company questions (17 in total, mixed answer types, 6 with gold answer N/A).
+Two sizes:
+    default   5 reports with the most single-company questions (17 questions, 6 gold N/A)
+    --all     all 100 competition reports (92 single-company questions; the 8 comparison
+              questions that name several companies are skipped)
 
 Sources, each pinned to a fixed commit so the data never changes under us:
     trustbit/enterprise-rag-challenge   PDFs and manually proofread gold answers (organizers)
     IlyaRice/RAG-Challenge-2            company metadata (subset.csv) and the winner's answers
 
-Output in data/erc2/:
-    pdf_reports/<sha1>.pdf     the 5 reports, verified against the SHA-1 in the file name
-    subset.csv                 organizer metadata and tags for the 5 companies
-    questions.json             17 questions with gold answers and gold page references
+Output in the data directory (data/erc2 by default, see rag_demo.paths):
+    pdf_reports/<sha1>.pdf     the reports, verified against the SHA-1 in the file name
+    subset.csv                 organizer metadata and tags for these companies
+    questions.json             questions with gold answers and gold page references
     answers_ilya.json          the winning system's answers to the same questions
 
 Usage:
     uv run python -m rag_demo.download
+    RAG_DATA_DIR=data/erc2_full uv run python -m rag_demo.download --all --pdf-source pdfs
 """
 
+import argparse
 import csv
 import hashlib
 import io
 import json
+import os
+import re
 import sys
 import urllib.request
+from pathlib import Path
 
 from rag_demo.paths import DATA_DIR, PDF_DIR
 
@@ -54,9 +61,25 @@ def sha1(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()
 
 
-def company_of(question: str) -> str | None:
-    hits = [(sha, name) for sha, name in COMPANIES.items() if name in question]
-    return hits[0][0] if len(hits) == 1 else None
+def load_all_companies() -> dict[str, str]:
+    """sha1 -> company name for all 100 competition reports."""
+    text = fetch(f"{ILYA_URL}/subset.csv").decode()
+    return {r["sha1"]: r["company_name"] for r in csv.DictReader(io.StringIO(text))}
+
+
+def company_of(question: str, companies: dict[str, str]) -> str | None:
+    """sha1 of the company a question names, or None if it names none or several.
+
+    Longest names first, and each match is cut out of the question, so a short name inside
+    a longer one is not counted twice. Whole words only, ignoring case.
+    """
+    found = []
+    for digest, name in sorted(companies.items(), key=lambda item: len(item[1]), reverse=True):
+        pattern = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)", re.IGNORECASE)
+        if pattern.search(question):
+            found.append(digest)
+            question = pattern.sub(" ", question)
+    return found[0] if len(found) == 1 else None
 
 
 def parse_reference(ref: str) -> dict:
@@ -69,23 +92,28 @@ def parse_reference(ref: str) -> dict:
     return {"sha1": sha, "page": int(page_index) + 1}
 
 
-def download_pdfs() -> None:
+def download_pdfs(companies: dict[str, str], pdf_source: Path | None) -> None:
+    """Put every report in PDF_DIR: copy it from pdf_source if it is there, else download it."""
     PDF_DIR.mkdir(parents=True, exist_ok=True)
-    for digest, name in COMPANIES.items():
+    for digest, name in companies.items():
         dest = PDF_DIR / f"{digest}.pdf"
         if dest.exists() and sha1(dest.read_bytes()) == digest:
             print(f"skip  {dest.name}  {name}")
             continue
-        data = fetch(f"{ORGANIZER_URL}/pdfs/{dest.name}")
+        local = pdf_source / dest.name if pdf_source else None
+        if local and local.exists():
+            data, how = local.read_bytes(), "copied"
+        else:
+            data, how = fetch(f"{ORGANIZER_URL}/pdfs/{dest.name}"), "downloaded"
         if sha1(data) != digest:
-            sys.exit(f"checksum mismatch for {dest.name}")
+            sys.exit(f"checksum mismatch for {dest.name} ({how})")
         dest.write_bytes(data)
-        print(f"ok    {dest.name}  {name} ({len(data) / 1e6:.1f} MB)")
+        print(f"ok    {dest.name}  {name} ({len(data) / 1e6:.1f} MB, {how})")
 
 
-def write_subset() -> None:
+def write_subset(companies: dict[str, str]) -> None:
     rows = list(csv.DictReader(io.StringIO(fetch(f"{ILYA_URL}/subset.csv").decode())))
-    rows = [r for r in rows if r["sha1"] in COMPANIES]
+    rows = [r for r in rows if r["sha1"] in companies]
     with open(DATA_DIR / "subset.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -93,19 +121,20 @@ def write_subset() -> None:
     print(f"ok    subset.csv ({len(rows)} companies)")
 
 
-def write_questions() -> list[dict]:
+def write_questions(companies: dict[str, str]) -> list[dict]:
     gold = json.loads(fetch(f"{ORGANIZER_URL}/answers.json"))
-    questions = []
+    questions, skipped = [], 0
     for text, info in gold.items():
-        sha = company_of(text)
+        sha = company_of(text, companies)
         if sha is None:
+            skipped += 1
             continue
         questions.append(
             {
                 "text": text,
                 "kind": info["kind"],
                 "sha1": sha,
-                "company": COMPANIES[sha],
+                "company": companies[sha],
                 # several answers / reference pools mean any one of them is accepted
                 "gold_answers": info["answers"],
                 "gold_reference_pools": [
@@ -114,7 +143,7 @@ def write_questions() -> list[dict]:
             }
         )
     (DATA_DIR / "questions.json").write_text(json.dumps(questions, indent=2, ensure_ascii=False))
-    print(f"ok    questions.json ({len(questions)} questions)")
+    print(f"ok    questions.json ({len(questions)} questions, {skipped} skipped)")
     return questions
 
 
@@ -127,10 +156,23 @@ def write_ilya_answers(questions: list[dict]) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--all", action="store_true", help="all 100 reports instead of the 5")
+    parser.add_argument(
+        "--pdf-source",
+        type=Path,
+        help="folder with <sha1>.pdf files to copy (verified) instead of downloading",
+    )
+    args = parser.parse_args()
+
+    if args.all and not os.environ.get("RAG_DATA_DIR"):
+        sys.exit("--all needs its own data directory, e.g. RAG_DATA_DIR=data/erc2_full")
+    companies = load_all_companies() if args.all else COMPANIES
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    download_pdfs()
-    write_subset()
-    questions = write_questions()
+    download_pdfs(companies, args.pdf_source)
+    write_subset(companies)
+    questions = write_questions(companies)
     write_ilya_answers(questions)
     print(f"done -> {DATA_DIR}")
 

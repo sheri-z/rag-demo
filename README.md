@@ -53,6 +53,15 @@ uv run python -m rag_demo.download
 Downloads into `data/erc2/` (git-ignored). Each source is pinned to a fixed commit, and each PDF
 is named by its SHA-1 and verified after download.
 
+All 100 competition reports can be built into a separate data directory, so the 5-report system keeps
+working. `RAG_DATA_DIR` sets the data directory (relative paths start at the project root):
+
+```bash
+RAG_DATA_DIR=data/erc2_full uv run python -m rag_demo.download --all --pdf-source pdfs
+```
+`--pdf-source` copies (and verifies) PDFs you already have instead of downloading them. This gives 92
+single-company questions; the 8 comparison questions that name several companies are skipped for now.
+
 The 5 companies have the most single-company questions among the 100 competition reports.
 6 of the 17 gold answers are N/A, which tests whether the system makes up answers.
 The 8 multi-company comparison questions are out of scope: none of them involve only these 5 companies.
