@@ -22,8 +22,39 @@ manually proofread gold answers for 17 questions. The winner's answers from
 - [x] LangGraph workflow, web search fallback via MCP
 - [x] FastAPI service
 - [x] Postman collection
+- [x] Build command with per-stage timing, resumable parsing, 100-report data set
 - [ ] Temporary public link (instructions in `docs/public-link.md`)
 - [ ] Dify version for comparison
+
+## Round 2: requirements and status
+
+| # | Requirement | Status |
+|---|---|---|
+| 1 | FastAPI for the RAG, tested with Postman | Done: 14 requests, 45 assertions |
+| 2 | Present the PDF parsing method and chunking | Implemented (Docling, 300/50 recursive Markdown chunks, parent pages), see the Parsing, Cleaning and Ingestion sections. A comparison write-up is still to do |
+| 3 | Strict prompt with citations | Partly: pages are cited and cited pages that were not retrieved are dropped. Checking verbatim quotes against the page is still to do |
+| 4 | Structured output (Pydantic) | Done |
+| 5 | Hybrid retrieval | To do (BM25 + vector with RRF, measured on/off) |
+| 6 | Evaluation | Partly, see below |
+| 7 | Logging | To do (structured logs with request id, stage latency, tokens) |
+| 8 | Deployment (cloud) | To do (container, free-tier hosting is being checked) |
+| 9 | How to update information | To do (add or replace one report without rebuilding the rest) |
+
+Evaluation, in detail:
+
+| Item | Status |
+|---|---|
+| RAGAS or several metrics | Done: Hit@k, MRR, answer and reference scores, RAGAS Faithfulness |
+| Time to build the knowledge base | Measured per stage by `rag_demo.build` (`build_report.json`); the 100-report build is running |
+| Inference latency | To do (per stage, p50 and p95) |
+| Token consumption per request | To do |
+| Compare with the golden dataset using `evaluation.py` | To do: needs the 100-report knowledge base and an export to its `answers.json` format |
+
+Note on the golden file that comes with `evaluation.py`: its `submission_name` is "Ilia Ris v.4", and all
+100 answers and page lists are identical to the competition winner's submission, so it is a system output,
+not a human-checked answer key. Against the organizers' manually proofread answers it scores G 82/100,
+R 83.8/100, total 123.73/150. Scoring a system against it measures similarity to that submission, so results
+are also reported against the organizers' answers.
 
 Table serialization is left out on purpose: the original author found it slightly hurt results.
 It may come back later as an optional experiment.
