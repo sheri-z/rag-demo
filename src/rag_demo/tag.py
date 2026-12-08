@@ -117,6 +117,9 @@ def main() -> None:
     results = []
     print(f"{'report':8}  {'name':5} {'cur':5} {'industry':8}  extracted")
     for sha1, row in organizer.items():
+        if not (CLEAN_DIR / f"{sha1}.json").exists():
+            print(f"{sha1[:8]}  skipped: no cleaned pages (parse or clean failed or not run)")
+            continue
         meta = extract(sha1)
         checks = {
             "company_name": same_company(meta.company_name, row["company_name"]),
