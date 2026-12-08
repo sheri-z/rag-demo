@@ -27,6 +27,7 @@ Usage:
 import argparse
 import asyncio
 import sys
+import time
 from typing import TypedDict
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -45,6 +46,7 @@ from rag_demo.prompts import (
 )
 from rag_demo.retrieve import RetrievedPage, retrieve
 from rag_demo.router import route
+from rag_demo.telemetry import record_usage, start_request, timed
 
 # Reranking scale: 0.3 = "slightly relevant". On the 17 test questions the best page always scores
 # at least 0.4, including questions about metrics the report does not contain, so a higher
@@ -71,6 +73,7 @@ class State(TypedDict, total=False):
     web_results: list[dict]
     answer: Answer
     trace: list[str]
+    usage: dict
 
 
 def _trace(state: State, step: str) -> list[str]:
@@ -90,6 +93,7 @@ def _classify(question: str) -> AnswerKind:
         ],
         response_format=QuestionKind,
     )
+    record_usage("classify", get_settings().llm_model, response.usage)
     return response.choices[0].message.parsed.kind
 
 
@@ -99,12 +103,14 @@ async def classify_node(state: State) -> State:
             "kind_detected": False,
             "trace": _trace(state, f"classify: given ({state['kind']})"),
         }
-    kind = await asyncio.to_thread(_classify, state["question"])
+    with timed("classify"):
+        kind = await asyncio.to_thread(_classify, state["question"])
     return {"kind": kind, "kind_detected": True, "trace": _trace(state, f"classify: {kind}")}
 
 
 def route_node(state: State) -> State:
-    companies = route(state["question"])
+    with timed("route"):
+        companies = route(state["question"])
     if not companies:
         return {
             "company": None,
@@ -141,16 +147,17 @@ async def answer_from_kb_node(state: State) -> State:
 
 
 async def web_search_node(state: State) -> State:
-    tools = await MultiServerMCPClient(MCP_SERVERS).get_tools()
-    web_search = next(t for t in tools if t.name == "web_search")
-    message = await web_search.ainvoke(
-        {
-            "type": "tool_call",
-            "id": "web_search",
-            "name": "web_search",
-            "args": {"query": state["question"], "max_results": WEB_RESULTS},
-        }
-    )
+    with timed("web_search"):
+        tools = await MultiServerMCPClient(MCP_SERVERS).get_tools()
+        web_search = next(t for t in tools if t.name == "web_search")
+        message = await web_search.ainvoke(
+            {
+                "type": "tool_call",
+                "id": "web_search",
+                "name": "web_search",
+                "args": {"query": state["question"], "max_results": WEB_RESULTS},
+            }
+        )
     results = (message.artifact or {}).get("structured_content", {}).get("result", [])
     return {
         "web_results": results,
@@ -174,6 +181,7 @@ def _answer_from_web(question: str, kind: AnswerKind, results: list[dict]):
         ],
         response_format=WEB_ANSWER_SCHEMAS[kind],
     )
+    record_usage("answer_web", get_settings().answer_model, response.usage)
     return response.choices[0].message.parsed
 
 
@@ -183,7 +191,8 @@ async def answer_from_web_node(state: State) -> State:
         value = False if kind == "boolean" else "N/A"
         result = Answer(question, kind, value, reasoning_summary="Web search found nothing.")
     else:
-        parsed = await asyncio.to_thread(_answer_from_web, question, kind, results)
+        with timed("answer_web"):
+            parsed = await asyncio.to_thread(_answer_from_web, question, kind, results)
         used = [results[i - 1] for i in parsed.used_results if 1 <= i <= len(results)]
         if parsed.final_answer == "N/A":
             used = []
@@ -234,7 +243,12 @@ GRAPH = build_graph()
 
 
 async def run(question: str, kind: AnswerKind | None = None) -> State:
-    return await GRAPH.ainvoke({"question": question, "kind": kind, "trace": []})
+    tracker = start_request()  # nodes run in tasks that copy this context
+    start = time.perf_counter()
+    state = await GRAPH.ainvoke({"question": question, "kind": kind, "trace": []})
+    state["usage"] = tracker.summary()
+    state["usage"]["latency_seconds"]["total"] = round(time.perf_counter() - start, 3)
+    return state
 
 
 def main() -> None:

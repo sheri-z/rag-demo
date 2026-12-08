@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import contextvars
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from rag_demo.ingest import embed
 from rag_demo.paths import CLEAN_DIR, INDEX_DIR
 from rag_demo.prompts import RERANK_SYSTEM_PROMPT, BlockRankings, rerank_user_prompt
 from rag_demo.router import route
+from rag_demo.telemetry import record_usage, timed
 
 SAMPLE_CHUNKS = 30  # chunks taken from vector search before reranking
 TOP_PAGES = 10  # pages returned after reranking
@@ -93,6 +95,7 @@ def _rank_batch(query: str, batch: list[RetrievedPage]) -> None:
         ],
         response_format=BlockRankings,
     )
+    record_usage("rerank", get_settings().llm_model, response.usage)
     rankings = response.choices[0].message.parsed.block_rankings
     by_number = {r.block_number: r for r in rankings}
     if sorted(by_number) != list(range(1, len(batch) + 1)):
@@ -105,8 +108,11 @@ def _rank_batch(query: str, batch: list[RetrievedPage]) -> None:
 
 def rerank(query: str, pages: list[RetrievedPage]) -> list[RetrievedPage]:
     batches = [pages[i : i + RERANK_BATCH] for i in range(0, len(pages), RERANK_BATCH)]
+    # Pool threads start with an empty context, so the request's usage tracker would be lost.
+    # Give every task its own copy of this thread's context (one context cannot run twice at once).
+    contexts = [contextvars.copy_context() for _ in batches]
     with ThreadPoolExecutor(max_workers=RERANK_WORKERS) as pool:
-        list(pool.map(lambda b: _rank_batch(query, b), batches))
+        list(pool.map(lambda job: job[0].run(_rank_batch, query, job[1]), zip(contexts, batches)))
     return sorted(pages, key=lambda r: r.score, reverse=True)
 
 
@@ -117,10 +123,13 @@ def retrieve(question: str, top_n: int = TOP_PAGES, use_rerank: bool = True) -> 
         return []
     if len(companies) > 1:
         raise NotImplementedError("questions about several companies are not supported yet")
-    query_vector = embed([question])[0]
-    pages = vector_search(companies[0].sha1, query_vector)
+    with timed("embed"):
+        query_vector = embed([question])[0]
+    with timed("vector_search"):
+        pages = vector_search(companies[0].sha1, query_vector)
     if use_rerank:
-        pages = rerank(question, pages)
+        with timed("rerank"):
+            pages = rerank(question, pages)
     return pages[:top_n]
 
 

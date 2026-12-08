@@ -24,6 +24,7 @@ from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 
 from rag_demo.config import get_openai, get_settings
 from rag_demo.paths import CLEAN_DIR, INDEX_DIR
+from rag_demo.telemetry import record_usage
 
 CHUNK_TOKENS = 300
 OVERLAP_TOKENS = 50
@@ -53,6 +54,7 @@ def embed(texts: list[str]) -> np.ndarray:
     vectors = []
     for start in range(0, len(texts), EMBED_BATCH):
         response = client.embeddings.create(model=model, input=texts[start : start + EMBED_BATCH])
+        record_usage("embed", model, response.usage)
         vectors.extend(item.embedding for item in response.data)
     return np.array(vectors, dtype="float32")
 

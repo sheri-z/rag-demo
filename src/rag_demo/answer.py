@@ -19,6 +19,7 @@ from rag_demo.config import get_openai, get_settings
 from rag_demo.prompts import ANSWER_PROMPTS, ANSWER_USER_PROMPT, AnswerKind
 from rag_demo.retrieve import RetrievedPage, retrieve
 from rag_demo.router import route
+from rag_demo.telemetry import record_usage, timed
 
 
 @dataclass
@@ -60,6 +61,7 @@ def generate(question: str, kind: AnswerKind, pages: list[RetrievedPage]):
         ],
         response_format=schema,
     )
+    record_usage("answer", get_settings().answer_model, response.usage)
     return response.choices[0].message.parsed
 
 
@@ -80,7 +82,8 @@ def answer(question: str, kind: AnswerKind) -> Answer:
 def answer_from_pages(
     question: str, kind: AnswerKind, pages: list[RetrievedPage], company: str
 ) -> Answer:
-    result = generate(question, kind, pages)
+    with timed("answer"):
+        result = generate(question, kind, pages)
     sha1 = pages[0].sha1
     retrieved = [p.page for p in pages]
     cited = list(dict.fromkeys(result.relevant_pages))  # dedupe, keep order
