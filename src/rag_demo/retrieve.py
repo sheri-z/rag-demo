@@ -23,6 +23,7 @@ from functools import lru_cache
 import faiss
 import numpy as np
 
+from rag_demo.bm25 import BM25, rrf
 from rag_demo.config import get_openai, get_settings
 from rag_demo.ingest import embed
 from rag_demo.paths import CLEAN_DIR, INDEX_DIR
@@ -67,6 +68,36 @@ def _chunks(sha1: str) -> list[dict]:
 def _pages(sha1: str) -> dict[int, str]:
     pages = json.loads((CLEAN_DIR / f"{sha1}.json").read_text())["pages"]
     return {p["page"]: p["text"] for p in pages}
+
+
+@lru_cache
+def _bm25(sha1: str) -> BM25:
+    return BM25([c["text"] for c in _chunks(sha1)])
+
+
+def hybrid_search(
+    sha1: str, query: str, query_vector: np.ndarray, k: int = SAMPLE_CHUNKS
+) -> list[RetrievedPage]:
+    """Vector and BM25 chunk rankings merged with RRF, expanded to pages.
+
+    A page is ranked by its best fused chunk. Its vector_score stays a cosine similarity (the
+    reranking blend needs that scale), so BM25-only chunks are scored against the query vector.
+    """
+    index, chunks = _index(sha1), _chunks(sha1)
+    _, ids = index.search(query_vector.reshape(1, -1), k)
+    vector_ids = [int(i) for i in ids[0] if i >= 0]
+    keyword_ids = [i for i, _ in _bm25(sha1).top(query, k)]
+    fused = [i for i, _ in rrf([vector_ids, keyword_ids])][:k]
+    pages = _pages(sha1)
+    best: dict[int, float] = {}  # page -> best cosine among its fused chunks
+    order: list[int] = []  # pages in fused rank order
+    for i in fused:
+        page = chunks[i]["page"]
+        cosine = float(index.reconstruct(i) @ query_vector)
+        if page not in best:
+            order.append(page)
+        best[page] = max(best.get(page, -1.0), cosine)
+    return [RetrievedPage(sha1, p, pages[p], best[p]) for p in order]
 
 
 def vector_search(
@@ -116,7 +147,9 @@ def rerank(query: str, pages: list[RetrievedPage]) -> list[RetrievedPage]:
     return sorted(pages, key=lambda r: r.score, reverse=True)
 
 
-def retrieve(question: str, top_n: int = TOP_PAGES, use_rerank: bool = True) -> list[RetrievedPage]:
+def retrieve(
+    question: str, top_n: int = TOP_PAGES, use_rerank: bool = True, hybrid: bool | None = None
+) -> list[RetrievedPage]:
     """Pages for a single-company question. Empty if the question names no known company."""
     companies = route(question)
     if not companies:
@@ -125,8 +158,13 @@ def retrieve(question: str, top_n: int = TOP_PAGES, use_rerank: bool = True) -> 
         raise NotImplementedError("questions about several companies are not supported yet")
     with timed("embed"):
         query_vector = embed([question])[0]
+    if hybrid is None:
+        hybrid = get_settings().hybrid_search
     with timed("vector_search"):
-        pages = vector_search(companies[0].sha1, query_vector)
+        if hybrid:
+            pages = hybrid_search(companies[0].sha1, question, query_vector)
+        else:
+            pages = vector_search(companies[0].sha1, query_vector)
     if use_rerank:
         with timed("rerank"):
             pages = rerank(question, pages)
@@ -137,10 +175,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("question")
     parser.add_argument("--no-rerank", action="store_true")
+    parser.add_argument("--hybrid", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--top", type=int, default=TOP_PAGES)
     args = parser.parse_args()
 
-    pages = retrieve(args.question, top_n=args.top, use_rerank=not args.no_rerank)
+    pages = retrieve(
+        args.question, top_n=args.top, use_rerank=not args.no_rerank, hybrid=args.hybrid
+    )
     if not pages:
         print("no known company in the question")
     for p in pages:

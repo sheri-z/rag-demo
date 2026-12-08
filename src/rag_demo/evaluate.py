@@ -181,6 +181,7 @@ def settings_snapshot() -> dict:
         "top_pages": retrieve.TOP_PAGES,
         "rerank_batch": retrieve.RERANK_BATCH,
         "llm_weight": retrieve.LLM_WEIGHT,
+        "hybrid_search": s.hybrid_search,
     }
 
 

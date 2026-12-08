@@ -34,7 +34,7 @@ manually proofread gold answers for 17 questions. The winner's answers from
 | 2 | Present the PDF parsing method and chunking | Implemented (Docling, 300/50 recursive Markdown chunks, parent pages), see the Parsing, Cleaning and Ingestion sections. A comparison write-up is still to do |
 | 3 | Strict prompt with citations | Partly: pages are cited and cited pages that were not retrieved are dropped. Checking verbatim quotes against the page is still to do |
 | 4 | Structured output (Pydantic) | Done |
-| 5 | Hybrid retrieval | To do (BM25 + vector with RRF, measured on/off) |
+| 5 | Hybrid retrieval | Done, off by default: BM25 + vector merged with RRF (`HYBRID_SEARCH=true` or `--hybrid`). On the 8 questions with gold pages, Hit@10 and pool recall are the same (0.875) and MRR before reranking drops (0.57 to 0.30), so it is not enabled. Re-measure on the 100-report set |
 | 6 | Evaluation | Partly, see below |
 | 7 | Logging | To do (structured logs with request id, stage latency, tokens) |
 | 8 | Deployment (cloud) | To do (container, free-tier hosting is being checked) |
