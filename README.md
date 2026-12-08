@@ -96,6 +96,11 @@ Uses [Docling](https://github.com/docling-project/docling) with table structure 
 On an Apple M4 it takes about 1 s per page (about 10 minutes for all 563 pages).
 The first run also downloads Docling's layout and table models.
 
+Parsing can be stopped and started again: reports that are already parsed are skipped
+(`--force` parses them again), a report that fails is reported and skipped while the others still run
+(exit code 1 at the end), and files are written to a temporary name and renamed, so an interrupted run
+leaves nothing half-written.
+
 ## Cleaning
 
 ```bash
