@@ -19,12 +19,15 @@ Usage:
 """
 
 import asyncio
+import json
 import logging
 import secrets
 import time
+import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime
+from logging.handlers import RotatingFileHandler
 from typing import Annotated, Literal
 
 import uvicorn
@@ -34,10 +37,12 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from rag_demo.config import get_settings
+from rag_demo.paths import PROJECT_ROOT
 from rag_demo.router import companies
 from rag_demo.workflow import run
 
 logger = logging.getLogger("rag_demo.api")
+request_log = logging.getLogger("rag_demo.requests")  # one JSON line per request
 
 HOST = "127.0.0.1"  # local only; public access goes through a tunnel
 ASK_TIMEOUT_SECONDS = 120
@@ -65,7 +70,18 @@ class WebSource(BaseModel):
     url: str
 
 
+class Usage(BaseModel):
+    llm_calls: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    cost_usd: float | None = Field(description="Estimated; null if a model has no price")
+    tokens_by_stage: dict[str, dict[str, int]]
+    latency_seconds: dict[str, float] = Field(description="Per stage, and total")
+
+
 class AskResponse(BaseModel):
+    request_id: str = Field(description="Also in the request log line")
     question: str
     kind: str
     kind_detected: bool
@@ -77,6 +93,7 @@ class AskResponse(BaseModel):
     reasoning_summary: str
     fallback_reason: str | None = Field(description="Why the web was used, if it was")
     trace: list[str] = Field(description="Workflow steps taken")
+    usage: Usage
     seconds: float
 
 
@@ -137,8 +154,33 @@ def rate_limit(request: Request) -> None:
 # --- app ---------------------------------------------------------------------
 
 
+def setup_request_log() -> None:
+    """JSON lines to stdout, and to a rotating file if LOG_FILE is set. Safe to call twice."""
+    if request_log.handlers:
+        return
+    request_log.setLevel(logging.INFO)
+    request_log.propagate = False
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if get_settings().log_file:
+        path = PROJECT_ROOT / get_settings().log_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(path, maxBytes=5_000_000, backupCount=3, encoding="utf-8")
+        )
+    for handler in handlers:
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        request_log.addHandler(handler)
+
+
+def log_request(**fields) -> None:
+    """Never pass secrets here. The question text is only logged if LOG_QUESTIONS is on."""
+    event = {"time": datetime.now(UTC).isoformat(timespec="seconds"), **fields}
+    request_log.info(json.dumps(event, ensure_ascii=False))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    setup_request_log()
     if get_settings().api_key is None:
         raise RuntimeError("set API_KEY in .env before starting the API")
     companies()  # load the routing list now, so a missing metadata.json fails at startup
@@ -171,13 +213,48 @@ def list_companies() -> list[Company]:
 
 @app.post("/ask", dependencies=[Depends(require_api_key), Depends(rate_limit)])
 async def ask(body: AskRequest) -> AskResponse:
+    request_id = uuid.uuid4().hex[:12]
     start = time.perf_counter()
+    base = {
+        "event": "ask",
+        "request_id": request_id,
+        "question_chars": len(body.question),
+        "question": body.question if get_settings().log_questions else None,
+    }
     try:
         state = await asyncio.wait_for(run(body.question, body.kind), ASK_TIMEOUT_SECONDS)
     except TimeoutError:
+        log_request(**base, status="timeout", seconds=round(time.perf_counter() - start, 2))
         raise HTTPException(504, "the question took too long to answer") from None
+    except Exception as exc:
+        # the client gets a plain "internal error"; the traceback goes to the server log
+        log_request(
+            **base,
+            status="error",
+            error=type(exc).__name__,
+            seconds=round(time.perf_counter() - start, 2),
+        )
+        raise
     a = state["answer"]
+    usage = state["usage"]
+    seconds = round(time.perf_counter() - start, 1)
+    log_request(
+        **base,
+        status="ok",
+        kind=state["kind"],
+        kind_detected=state.get("kind_detected", False),
+        source=a.source,
+        company=a.company,
+        fallback_reason=state.get("fallback_reason"),
+        seconds=seconds,
+        latency_seconds=usage["latency_seconds"],
+        tokens={
+            k: usage[k] for k in ("llm_calls", "prompt_tokens", "completion_tokens", "total_tokens")
+        },
+        cost_usd=usage["cost_usd"],
+    )
     return AskResponse(
+        request_id=request_id,
         question=body.question,
         kind=state["kind"],
         kind_detected=state.get("kind_detected", False),
@@ -189,7 +266,8 @@ async def ask(body: AskRequest) -> AskResponse:
         reasoning_summary=a.reasoning_summary,
         fallback_reason=state.get("fallback_reason"),
         trace=state["trace"],
-        seconds=round(time.perf_counter() - start, 1),
+        usage=Usage(**usage),
+        seconds=seconds,
     )
 
 

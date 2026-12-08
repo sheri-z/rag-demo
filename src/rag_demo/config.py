@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 10  # per client IP
     daily_request_limit: int = 200  # all clients together
     api_port: int = 8000  # always on 127.0.0.1
+    log_file: str | None = None  # also write the request log here (rotating, 3 x 5 MB)
+    log_questions: bool = False  # put the question text in the log; off: only its length
 
 
 @lru_cache

@@ -24,3 +24,6 @@ pdfs/
 .postman/
 postman/*
 !postman/rag-demo.postman_collection.json
+
+# Request logs (LOG_FILE)
+logs/
