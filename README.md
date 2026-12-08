@@ -81,6 +81,18 @@ The 8 multi-company comparison questions are out of scope: none of them involve 
 | `questions.json` | 17 questions with gold answers and gold page references (converted to 1-based) |
 | `answers_ilya.json` | The winning system's answers to the same questions |
 
+## Build the knowledge base
+
+```bash
+uv run python -m rag_demo.build                                   # the 5 reports
+RAG_DATA_DIR=data/erc2_full uv run python -m rag_demo.build --all --pdf-source pdfs   # all 100
+```
+Runs download, parse, clean, tag and ingest, each as its own process (torch and FAISS must not share
+one on macOS), and times every stage. `build.log` in the data directory has everything the stages
+printed (follow a long run with `tail -f`), and `build_report.json` has seconds per stage, pages,
+chunks, embedding tokens and the cost estimate. A failing stage stops the build; running the same
+command again continues, because parsing skips what is done.
+
 ## Parsing
 
 ```bash
