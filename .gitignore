@@ -11,6 +11,8 @@ __pycache__/
 
 # Data (downloaded / generated, not committed)
 data/
+# Local copies of the 100 competition reports (0.5 GB)
+pdfs/
 
 # OS / editor
 .DS_Store
